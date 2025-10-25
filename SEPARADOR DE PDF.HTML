@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Separar PDF según lista</title>
+  <style>
+    :root {
+      --primary: #2563eb;
+      --secondary: #1e40af;
+      --bg: #f0f4ff;
+      --card-bg: #ffffff;
+      --text: #111827;
+      --muted: #6b7280;
+    }
+    body {
+      font-family: 'Segoe UI', Roboto, Arial, sans-serif;
+      background: var(--bg);
+      margin: 0;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 20px;
+    }
+    .card {
+      background: var(--card-bg);
+      padding: 28px;
+      border-radius: 16px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1);
+      max-width: 800px;
+      width: 100%;
+      animation: fadeIn 0.6s ease;
+    }
+    @keyframes fadeIn {
+      from {opacity: 0; transform: translateY(10px);} to {opacity: 1; transform: translateY(0);}
+    }
+    h1 {
+      margin-top: 0;
+      color: var(--primary);
+      font-size: 1.8rem;
+      margin-bottom: 10px;
+    }
+    label {
+      display: block;
+      margin: 14px 0 6px;
+      font-weight: 600;
+      color: var(--secondary);
+    }
+    input[type=file], textarea, button, select {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid #cbd5e1;
+      font-size: 14px;
+      transition: all 0.2s ease;
+    }
+    input[type=file]:hover, textarea:hover, select:hover {
+      border-color: var(--primary);
+    }
+    textarea {
+      height: 150px;
+      resize: vertical;
+    }
+    button {
+      background: var(--primary);
+      color: white;
+      font-weight: 600;
+      border: none;
+      cursor: pointer;
+    }
+    button:hover {
+      background: var(--secondary);
+    }
+    .actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 14px;
+    }
+    .log {
+      background: #f9fafb;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid #e5e7eb;
+      height: 160px;
+      overflow: auto;
+      white-space: pre-wrap;
+      font-size: 13px;
+    }
+    .muted {
+      color: var(--muted);
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Separar PDF según lista</h1>
+    <p class="muted">Sube un PDF y una lista de nombres. Cada página se guardará como un nuevo archivo PDF con el nombre correspondiente. Todo se hace directamente en tu navegador.</p>
+
+    <label>1️⃣ Selecciona el PDF</label>
+    <input id="pdffile" type="file" accept="application/pdf" />
+
+    <label>2️⃣ Lista de nombres (uno por línea)</label>
+    <textarea id="namelist" placeholder="Ejemplo:\nJuan\nMaria\nPedro"></textarea>
+
+    <label>Modo de carga</label>
+    <select id="mode">
+      <option value="onepername">1 página → 1 nombre</option>
+      <option value="namesfile">Cargar nombres desde .txt</option>
+    </select>
+    <input id="namesfile" type="file" accept=".txt" style="display:none;margin-top:8px;" />
+
+    <div class="actions">
+      <button id="run">🚀 Generar ZIP</button>
+      <button id="preview">👁️ Previsualizar</button>
+    </div>
+
+    <div style="margin-top:16px;">
+      <strong>Registro de proceso:</strong>
+      <div id="log" class="log">Listo.</div>
+    </div>
+
+    <p class="muted" style="margin-top:12px">💡 Consejo: asegúrate de que el número de nombres coincida con las páginas del PDF. Si faltan, las páginas sobrantes se nombrarán automáticamente.</p>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/pdf-lib/dist/pdf-lib.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip/dist/jszip.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/file-saver@2.0.5/dist/FileSaver.min.js"></script>
+  <script>
+    const logEl = document.getElementById('log');
+    const pdfInput = document.getElementById('pdffile');
+    const namesTA = document.getElementById('namelist');
+    const runBtn = document.getElementById('run');
+    const previewBtn = document.getElementById('preview');
+    const modeSel = document.getElementById('mode');
+    const namesFileInput = document.getElementById('namesfile');
+
+    modeSel.addEventListener('change', ()=>{
+      namesFileInput.style.display = modeSel.value==='namesfile' ? 'block' : 'none';
+    });
+
+    namesFileInput.addEventListener('change', async (e)=>{
+      const f = e.target.files[0];
+      if(!f) return;
+      const txt = await f.text();
+      namesTA.value = txt.split(/\r?\n/).map(s=>s.trim()).filter(Boolean).join('\n');
+      log('📋 Nombres cargados desde: '+f.name);
+    });
+
+    function log(t){
+      logEl.textContent += '\n' + t;
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    async function splitPdfWithNames(pdfArrayBuffer, names){
+      const { PDFDocument } = PDFLib;
+      const srcPdf = await PDFDocument.load(pdfArrayBuffer);
+      const total = srcPdf.getPageCount();
+      const outputs = [];
+
+      for(let i=0;i<total;i++){
+        const dst = await PDFDocument.create();
+        const [copied] = await dst.copyPages(srcPdf,[i]);
+        dst.addPage(copied);
+        const pdfBytes = await dst.save();
+        const name = (names[i] && names[i].trim()!=='') ? names[i].trim() : ('pagina_' + (i+1));
+        outputs.push({name: sanitizeFilename(name) + '.pdf', bytes: pdfBytes});
+        log('✅ Página ' + (i+1) + ' → ' + name + '.pdf');
+      }
+      return outputs;
+    }
+
+    function sanitizeFilename(s){
+      return s.replace(/[\\/:*?"<>|]+/g,'_');
+    }
+
+    runBtn.addEventListener('click', async ()=>{
+      log('⏳ Procesando...');
+      const f = pdfInput.files[0];
+      if(!f){ alert('Selecciona un PDF primero'); return; }
+      const buf = await f.arrayBuffer();
+      const names = namesTA.value.split(/\r?\n/).map(x=>x.trim());
+      try{
+        const results = await splitPdfWithNames(buf, names);
+        const zip = new JSZip();
+        results.forEach(r=>zip.file(r.name, r.bytes));
+        const zipName = (f.name.replace(/\.pdf$/i,'') || 'separados') + '_por_lista.zip';
+        log('📦 Generando archivo ZIP...');
+        const content = await zip.generateAsync({type:'blob'});
+        saveAs(content, zipName);
+        log('🎉 Descarga lista: ' + zipName);
+      }catch(err){
+        alert('Error: ' + err.message);
+        log('❌ Error: ' + err.message);
+      }
+    });
+
+    previewBtn.addEventListener('click', async ()=>{
+      const f = pdfInput.files[0];
+      if(!f){ alert('Selecciona un PDF primero'); return; }
+      const buf = await f.arrayBuffer();
+      const { PDFDocument } = PDFLib;
+      try{
+        const src = await PDFDocument.load(buf);
+        const n = Math.min(3, src.getPageCount());
+        log('👁️ Previsualizando primeras ' + n + ' páginas...');
+        for(let i=0;i<n;i++){
+          const dst = await PDFDocument.create();
+          const [p] = await dst.copyPages(src,[i]);
+          dst.addPage(p);
+          const bytes = await dst.save();
+          const blob = new Blob([bytes],{type:'application/pdf'});
+          const url = URL.createObjectURL(blob);
+          window.open(url, '_blank');
+        }
+      }catch(err){ alert('Error: ' + err.message); log('❌ ' + err.message); }
+    });
+  </script>
+</body>
+</html>
